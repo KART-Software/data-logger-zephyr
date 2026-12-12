@@ -1,6 +1,7 @@
 /*
  * can_gw — CAN コントローラ ⇄ rpmsg "rpmsg-can" の双方向 CAN ゲートウェイ (main-app の機能)。
- * apps/can-gw の CAN の部分を移したもの (ADC は別の機能として移す予定で、ここには入れない)。
+ * apps/can-gw の CAN の部分を移したもの (ADC は別の機能 adc.c。そのフレームは
+ * can_gw_send_local() で同じ経路に乗せる)。
  * CAN 側は chosen zephyr,canbus (8MM/M4: MCP2515 @ ECSPI2、8MP/M7: FlexCAN1)。
  *
  * Linux 側は kmm-yocto の rpmsg-can モジュールが NS 告知で bind して
@@ -31,6 +32,7 @@
 #include <zephyr/drivers/can.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/sys/atomic.h>
+#include <errno.h>
 #include <string.h>
 
 #include <openamp/open_amp.h>
@@ -192,6 +194,8 @@ static atomic_t stat_can_rx_drop;	/* msgq 満杯ドロップ */
 static atomic_t stat_rpmsg_drop;	/* rpmsg TX バッファ枯渇ドロップ */
 static atomic_t stat_can_tx;		/* rpmsg → CAN 送信数 */
 static atomic_t stat_can_tx_drop;	/* can_send 失敗 */
+static atomic_t stat_local_tx;		/* M コアで作ったフレーム → CAN 送信数 */
+static atomic_t stat_local_tx_drop;	/* 同 can_send 失敗 (TX の空き待ちの時間切れ等) */
 
 static void can_rx_cb(const struct device *dev, struct can_frame *frame,
 		      void *user_data)
@@ -202,6 +206,39 @@ static void can_rx_cb(const struct device *dev, struct can_frame *frame,
 	if (k_msgq_put(&can_rx_q, frame, K_NO_WAIT) != 0) {
 		atomic_inc(&stat_can_rx_drop);
 	}
+}
+
+/* ---- M コアの中で作ったフレーム (ADC など) ---- */
+
+static void local_tx_cb(const struct device *dev, int error, void *user_data)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(error);
+	ARG_UNUSED(user_data);
+	/* 送りっぱなし: 結果は使わない (失敗はバス側の問題で、送り手は続ける) */
+}
+
+int can_gw_send_local(const struct can_frame *frame)
+{
+	int ret = 0;
+
+	/* Linux (rpmsgcan0) へ: CAN の受信と同じキュー。can_send より先に積む
+	 * (can-gw の実測: バスの状態で送りが遅れても Linux へは必ず届ける) */
+	if (k_msgq_put(&can_rx_q, frame, K_NO_WAIT) != 0) {
+		atomic_inc(&stat_can_rx_drop);
+		ret = -ENOMSG;
+	}
+	/* バスへ: コールバック付きの非同期送信。K_MSEC(5) は TX の空き待ちだけで、
+	 * 送信完了 (ACK) は待たない。ACK の相手が居ないと TX が埋まり、ここで最大
+	 * 5ms 待って捨てる (呼び手の周期は崩れるが、止まりはしない) */
+	if (can_started) {
+		if (can_send(can_dev, frame, K_MSEC(5), local_tx_cb, NULL) == 0) {
+			atomic_inc(&stat_local_tx);
+		} else {
+			atomic_inc(&stat_local_tx_drop);
+		}
+	}
+	return ret;
 }
 
 /* ---- rpmsg ---- */
@@ -403,12 +440,14 @@ static void can_gw_ctl_task(void *arg1, void *arg2, void *arg3)
 		}
 
 		can_get_state(can_dev, &state, &errs);
-		printk("--- can->rp %ld (qdrop %ld, rpdrop %ld) | rp->can %ld (drop %ld) | peer 0x%x | started=%d state=%d tx_err=%d rx_err=%d ---\n",
+		printk("--- can->rp %ld (qdrop %ld, rpdrop %ld) | rp->can %ld (drop %ld) | local->can %ld (drop %ld) | peer 0x%x | started=%d state=%d tx_err=%d rx_err=%d ---\n",
 		       atomic_get(&stat_can_rx),
 		       atomic_get(&stat_can_rx_drop),
 		       atomic_get(&stat_rpmsg_drop),
 		       atomic_get(&stat_can_tx),
 		       atomic_get(&stat_can_tx_drop),
+		       atomic_get(&stat_local_tx),
+		       atomic_get(&stat_local_tx_drop),
 		       (uint32_t)atomic_get(&peer_addr),
 		       can_started,
 		       state, errs.tx_err_cnt, errs.rx_err_cnt);
