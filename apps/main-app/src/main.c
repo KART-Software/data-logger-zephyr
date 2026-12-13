@@ -22,6 +22,7 @@
 #include "rpmsg_platform.h"
 #include "keepalive.h"
 #include "can_gw.h"
+#include "adc.h"
 
 #if defined(CONFIG_SOC_MIMX8MM6)
 /* [8MM] コンソールの UART4 のクロックを M4 自身で立てる。i.MX8MM の CCGR は 4bit/domain の
@@ -80,6 +81,7 @@ int main(void)
 	rpmsg_platform_start();
 	keepalive_start();
 	can_gw_start();
+	adc_start();
 
 	return 0;
 }

@@ -1,6 +1,13 @@
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/adc/adc.h>
+
 /*
  * DEBIX Infinity (i.MX8MP) M7: main-app の土台 (rpmsg) と CAN の中継 (FlexCAN1 ⇄ rpmsg)。
  * 機能 (ADC など) を足すときは、その機能のノードをここに足す。
+ * ADC (adc.c): ADS8688 @ ECSPI1 (DEBIX J2: Pin20 SCLK / Pin16 MOSI / Pin18 MISO /
+ * Pin14 SS0 = GPIO5_IO09 を CS)。配線と設定は apps/adc-dt と同じ。8ch とも kart-can の
+ * 0x700/0x701 の定義 (0〜5.12V の生カウント) に合わせて 0〜1.25×Vref (ADC_GAIN_4_5)。
+ * ECSPI1 のクロックは adc.c が立てる (Linux 側は ECSPI1 を使わない)。
  * 8MM (MCP2515/ECSPI) との差分はここと board conf に集約し、can_gw.c は
  * chosen zephyr,canbus / SoC ガードで共通化してある。
  *
@@ -21,6 +28,12 @@
  * can_gw.c の m7_can_clocks_enable が立てる。クロックは root 既定の 24MHz osc。
  */
 / {
+	zephyr,user {
+		io-channels = <&adc_ads8688 0>, <&adc_ads8688 1>, <&adc_ads8688 2>,
+			      <&adc_ads8688 3>, <&adc_ads8688 4>, <&adc_ads8688 5>,
+			      <&adc_ads8688 6>, <&adc_ads8688 7>;
+	};
+
 	chosen {
 		zephyr,ipc_shm = &shram;
 		zephyr,ipc = &mailbox0;
@@ -59,6 +72,97 @@
 			bias-pull-up;
 			slew-rate = "fast";
 			drive-strength = "x2";
+		};
+	};
+};
+
+&pinctrl {
+	ecspi1_adc: ecspi1_adc {
+		group0 {
+			pinmux = <&iomuxc_ecspi1_sclk_ecspi_sclk_ecspi1_sclk>,
+				 <&iomuxc_ecspi1_mosi_ecspi_mosi_ecspi1_mosi>,
+				 <&iomuxc_ecspi1_miso_ecspi_miso_ecspi1_miso>,
+				 <&iomuxc_ecspi1_ss0_gpio_io_gpio5_io9>;	/* ADS8688 CS */
+			slew-rate = "fast";
+			drive-strength = "x2";
+		};
+	};
+};
+
+&gpio5 {
+	status = "okay";
+};
+
+&ecspi1 {
+	status = "okay";
+	pinctrl-0 = <&ecspi1_adc>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpio5 9 GPIO_ACTIVE_LOW>;
+
+	adc_ads8688: ads8688@0 {
+		compatible = "ti,ads8688";
+		reg = <0>;
+		spi-max-frequency = <5000000>;
+		#io-channel-cells = <1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+
+		channel@0 {
+			reg = <0>;
+			zephyr,gain = "ADC_GAIN_4_5";	/* 0〜5.12V */
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <16>;
+		};
+		channel@1 {
+			reg = <1>;
+			zephyr,gain = "ADC_GAIN_4_5";	/* 0〜5.12V */
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <16>;
+		};
+		channel@2 {
+			reg = <2>;
+			zephyr,gain = "ADC_GAIN_4_5";	/* 0〜5.12V */
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <16>;
+		};
+		channel@3 {
+			reg = <3>;
+			zephyr,gain = "ADC_GAIN_4_5";	/* 0〜5.12V */
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <16>;
+		};
+		channel@4 {
+			reg = <4>;
+			zephyr,gain = "ADC_GAIN_4_5";	/* 0〜5.12V */
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <16>;
+		};
+		channel@5 {
+			reg = <5>;
+			zephyr,gain = "ADC_GAIN_4_5";	/* 0〜5.12V */
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <16>;
+		};
+		channel@6 {
+			reg = <6>;
+			zephyr,gain = "ADC_GAIN_4_5";	/* 0〜5.12V */
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <16>;
+		};
+		channel@7 {
+			reg = <7>;
+			zephyr,gain = "ADC_GAIN_4_5";	/* 0〜5.12V */
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>;
+			zephyr,resolution = <16>;
 		};
 	};
 };
